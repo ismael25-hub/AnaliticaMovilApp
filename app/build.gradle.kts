@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -40,10 +41,17 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+
     // Retrofit y convertidor JSON (Gson)
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
 
     // Corrutinas para ejecución asíncrona en segundo plano
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
+    // Persistencia local con Room (SQLite)
+    val roomVersion = "2.8.4" // Cambia 2.6.1 por 2.8.4 (o 2.7.0)
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
 }

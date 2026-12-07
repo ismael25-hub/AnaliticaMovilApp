@@ -8,6 +8,9 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.example.analiticamovilapp.database.AppDatabase
+import com.example.analiticamovilapp.database.MedicionDao
+import com.example.analiticamovilapp.database.MedicionEntity
 import com.example.analiticamovilapp.network.RetrofitClient
 import kotlinx.coroutines.launch
 
@@ -16,58 +19,104 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // 1. Referencias a las vistas
+        // Instancia de Room
+        val medicionDao = AppDatabase.getDatabase(this).medicionDao()
+
+        // Referencias visuales
         val tvEstadoModelo = findViewById<TextView>(R.id.tvEstadoModelo)
         val btnSincronizar = findViewById<Button>(R.id.btnSincronizar)
         val progressBar = findViewById<ProgressBar>(R.id.progressBar)
         val tvResultadosApi = findViewById<TextView>(R.id.tvResultadosApi)
+        val btnLimpiarHistorial = findViewById<Button>(R.id.btnLimpiarHistorial)
+        val tvHistorialLocal = findViewById<TextView>(R.id.tvHistorialLocal)
 
+        // Cargar historial al abrir la app
+        actualizarVistaHistorial(medicionDao, tvHistorialLocal)
+
+        // Botón Sincronizar
         btnSincronizar.setOnClickListener {
-            // 2. Estado de carga (UI Thread)
             progressBar.visibility = View.VISIBLE
             btnSincronizar.isEnabled = false
             tvEstadoModelo.text = "Estado: Consultando API REST..."
-            tvResultadosApi.text = "Esperando respuesta del servidor..."
 
-            // 3. Ejecución asíncrona con Corrutinas
             lifecycleScope.launch {
                 try {
+                    // 1. Consumir API
                     val respuesta = RetrofitClient.apiService.obtenerTelemetriaClima()
-
                     if (respuesta.isSuccessful && respuesta.body() != null) {
                         val datos = respuesta.body()!!.climaActual
 
-                        tvEstadoModelo.text = "Estado: Datos sincronizados (HTTP 200)"
+                        val fechaActual = java.text.SimpleDateFormat(
+                            "dd/MM/yyyy HH:mm:ss",
+                            java.util.Locale.getDefault()
+                        ).format(java.util.Date())
+
+                        // 2. Guardar en Room (SQLite)
+                        val nuevaMedicion = MedicionEntity(
+                            temperatura = datos.temperatura,
+                            velocidadViento = datos.velocidadViento,
+                            horaMedicion = datos.horaMedicion,
+                            fechaGuardadoLocal = fechaActual
+                        )
+                        medicionDao.insertarMedicion(nuevaMedicion)
+
+                        tvEstadoModelo.text = "Estado: Sincronizado y guardado en SQLite"
                         tvResultadosApi.text = """
                             Temperatura actual: ${datos.temperatura} °C
                             Velocidad del viento: ${datos.velocidadViento} km/h
-                            Última medición: ${datos.horaMedicion}
+                            Última medición API: ${datos.horaMedicion}
                         """.trimIndent()
+
+                        // Refrescar historial
+                        actualizarVistaHistorial(medicionDao, tvHistorialLocal)
                     } else {
                         tvEstadoModelo.text = "Error del servidor: Código ${respuesta.code()}"
-                        tvResultadosApi.text = "No se pudieron obtener los datos."
                     }
                 } catch (e: Exception) {
-                    // 4. Manejo de errores (ej. Modo Avión o sin internet)
-                    tvEstadoModelo.text = "Error de conexión"
-                    tvResultadosApi.text = "No se pudo conectar con la API: ${e.localizedMessage}"
+                    // 3. Modo Offline (Fallback)
+                    val respaldoLocal = medicionDao.obtenerHistorial()
+                    if (respaldoLocal.isNotEmpty()) {
+                        val ultimo = respaldoLocal.first()
+                        tvEstadoModelo.text = "Modo Offline: Datos cargados desde SQLite"
+                        tvResultadosApi.text = """
+                            Temperatura: ${ultimo.temperatura} °C
+                            Velocidad del viento: ${ultimo.velocidadViento} km/h
+                            Guardado el: ${ultimo.fechaGuardadoLocal}
+                        """.trimIndent()
+                    } else {
+                        tvEstadoModelo.text = "Error de conexión (Sin caché local)"
+                        tvResultadosApi.text = "No hay datos guardados previamente: ${e.localizedMessage}"
+                    }
                 } finally {
-                    // 5. Restaurar controles visuales
                     progressBar.visibility = View.GONE
                     btnSincronizar.isEnabled = true
                 }
             }
         }
+
+        // Botón Limpiar Historial
+        btnLimpiarHistorial.setOnClickListener {
+            lifecycleScope.launch {
+                medicionDao.limpiarHistorial()
+                actualizarVistaHistorial(medicionDao, tvHistorialLocal)
+                tvEstadoModelo.text = "Estado: Base de datos local vaciada"
+                tvResultadosApi.text = "Sin datos descargados"
+            }
+        }
     }
 
-    // Ciclo de vida de la práctica anterior
-    override fun onStart() {
-        super.onStart()
-        Log.d("CICLO_VIDA", "La aplicación entró en primer plano (onStart)")
-    }
-
-    override fun onPause() {
-        super.onPause()
-        Log.d("CICLO_VIDA", "La aplicación pasó a segundo plano (onPause)")
+    // Función auxiliar para refrescar la lista en pantalla
+    private fun actualizarVistaHistorial(dao: MedicionDao, tvHistorial: TextView) {
+        lifecycleScope.launch {
+            val listaLocal = dao.obtenerHistorial()
+            if (listaLocal.isEmpty()) {
+                tvHistorial.text = "Sin registros locales almacenados."
+            } else {
+                val textoFormateado = listaLocal.joinToString("\n-------------------------------\n") { item ->
+                    "ID #${item.id} | Temp: ${item.temperatura} °C | Viento: ${item.velocidadViento} km/h\nGuardado: ${item.fechaGuardadoLocal}"
+                }
+                tvHistorial.text = textoFormateado
+            }
+        }
     }
 }
