@@ -19,8 +19,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://jitpack.io") } // <-- AGREGAR ESTA LÍNEA
     }
 }
-
 rootProject.name = "AnaliticaMovilApp"
 include(":app")
